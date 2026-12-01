@@ -37,11 +37,13 @@ const CONFIG = {
   TOTAL_DEVICES_PACKED_BASELINE: 0,  // packed devices on hand, not yet dispatched
   TOTAL_CASES_IN_STOCK_BASELINE: 0,  // printed cases currently in stock
 
-  // Per-type starting points for serial + running totals. GSM mirrors the
-  // single baselines above; set WIFI.serial to your real Wi-Fi last serial.
-  TYPE_BASELINES: {
-    GSM:  { serial: 72,   totalDevicesReady: 0, totalDevicesPacked: 0, totalCasesInStock: 0 },
-    WIFI: { serial: 2500, totalDevicesReady: 0, totalDevicesPacked: 0, totalCasesInStock: 0 }
+  // Per-(customer, type) starting points for serial + running totals (must match
+  // BASELINES in Code.gs). Set the IOCL serials to your real IOCL last serials.
+  BASELINES: {
+    'BPCL-GSM':  { serial: 72,   totalDevicesReady: 0, totalDevicesPacked: 0, totalCasesInStock: 0 }, // 0072
+    'BPCL-WIFI': { serial: 2500, totalDevicesReady: 0, totalDevicesPacked: 0, totalCasesInStock: 0 }, // 2500
+    'IOCL-GSM':  { serial: 0,    totalDevicesReady: 0, totalDevicesPacked: 0, totalCasesInStock: 0 }, // set me
+    'IOCL-WIFI': { serial: 0,    totalDevicesReady: 0, totalDevicesPacked: 0, totalCasesInStock: 0 }  // set me
   },
 
   STORAGE_KEY: 'pe_odour_production_v1', // local persistence key (demo mode only)
@@ -61,7 +63,8 @@ let productionData = [];
 /* Cached DOM references (populated in init) */
 const els = {};
 
-/* Which device type the dashboard is currently showing ('GSM' | 'WIFI'). */
+/* Which customer + device type the dashboard is currently showing. */
+let currentCustomer = 'BPCL';
 let currentType = 'GSM';
 
 /* Inline icons for the toast (swapped by type) */
@@ -121,15 +124,24 @@ function normType(t) {
   return (String(t || '').toUpperCase() === 'WIFI') ? 'WIFI' : 'GSM';
 }
 
-/** The stored type of an entry (legacy rows with no type count as GSM). */
+/** Normalize a customer to 'BPCL' or 'IOCL' (blank/unknown -> BPCL). */
+function normCustomer(c) {
+  return (String(c || '').toUpperCase() === 'IOCL') ? 'IOCL' : 'BPCL';
+}
+
+/** The stored type / customer of an entry (legacy rows: GSM / BPCL). */
 function rowType(e) { return normType(e.deviceType); }
+function rowCustomer(e) { return normCustomer(e.customer); }
 
-/** Entries belonging to the currently selected device type. */
-function typedRows() { return productionData.filter((e) => rowType(e) === currentType); }
+/** Entries for the currently selected customer AND device type. */
+function typedRows() {
+  return productionData.filter((e) => rowType(e) === currentType && rowCustomer(e) === currentCustomer);
+}
 
-/** Per-type baseline (serial + running totals) for when a type has no rows yet. */
-function baselineFor(type) {
-  const b = CONFIG.TYPE_BASELINES[normType(type)];
+/** Baseline (serial + running totals) for a customer+type with no rows yet. */
+function baselineFor(customer, type) {
+  const b = CONFIG.BASELINES[normCustomer(customer) + '-' + normType(type)]
+    || { serial: 0, totalDevicesReady: 0, totalDevicesPacked: 0, totalCasesInStock: 0 };
   return {
     serial: b.serial,
     totalDevicesReady: b.totalDevicesReady,
@@ -156,6 +168,7 @@ function normalizeEntry(row) {
     totalCasesInStock: Number(row.totalCasesInStock) || 0,
     devicesDispatched: Number(row.devicesDispatched) || 0,
     deviceType: normType(row.deviceType),
+    customer: normCustomer(row.customer),
     createdAt: row.createdAt ? String(row.createdAt) : new Date().toISOString(),
   };
 }
@@ -202,7 +215,7 @@ function getStateAsOfDate(targetDate) {
       totalCasesInStock: p.totalCasesInStock,
     };
   }
-  return baselineFor(currentType);
+  return baselineFor(currentCustomer, currentType);
 }
 
 /* ============================================================================
@@ -257,9 +270,10 @@ async function fetchWithRetry(url, options = {}, retries = 3, delay = 1800, time
  * a date (DD-MM-YYYY) — i.e. the files under SOHAM + SARVESH + PETER + CHAITAN
  * for that day. Returns { date, count, breakdown }.
  */
-async function fetchReadyCount(dateDDMMYYYY, type) {
+async function fetchReadyCount(dateDDMMYYYY, customer, type) {
   const url = CONFIG.APPS_SCRIPT_URL
     + '?action=readyCount&date=' + encodeURIComponent(dateDDMMYYYY)
+    + '&customer=' + encodeURIComponent(customer || 'BPCL')
     + '&type=' + encodeURIComponent(type || 'GSM')
     + '&t=' + Date.now();
   const res = await fetchWithRetry(url, { method: 'GET' });
@@ -399,25 +413,25 @@ function latestEntry() {
 /** Latest device serial, or the baseline if there are no entries yet. */
 function getCurrentLastSerial() {
   const e = latestEntry();
-  return e ? e.serial : baselineFor(currentType).serial;
+  return e ? e.serial : baselineFor(currentCustomer, currentType).serial;
 }
 
 /** Latest running total of assembled-but-not-dispatched devices. */
 function getLatestTotalDevicesReady() {
   const e = latestEntry();
-  return e ? e.totalDevicesReady : baselineFor(currentType).totalDevicesReady;
+  return e ? e.totalDevicesReady : baselineFor(currentCustomer, currentType).totalDevicesReady;
 }
 
 /** Latest running total of packed-but-not-dispatched devices. */
 function getLatestTotalDevicesPacked() {
   const e = latestEntry();
-  return e ? e.totalDevicesPacked : baselineFor(currentType).totalDevicesPacked;
+  return e ? e.totalDevicesPacked : baselineFor(currentCustomer, currentType).totalDevicesPacked;
 }
 
 /** Latest running total of printed cases in stock. */
 function getLatestTotalCasesInStock() {
   const e = latestEntry();
-  return e ? e.totalCasesInStock : baselineFor(currentType).totalCasesInStock;
+  return e ? e.totalCasesInStock : baselineFor(currentCustomer, currentType).totalCasesInStock;
 }
 
 /** New last serial = current last serial + devices produced. */
@@ -635,7 +649,7 @@ async function refreshReadyFromDrive() {
   const myToken = ++readyCountToken;
   setReadyMode('loading');
   try {
-    const result = await fetchReadyCount(ddmmyyyy, currentType);
+    const result = await fetchReadyCount(ddmmyyyy, currentCustomer, currentType);
     if (myToken !== readyCountToken) return; // a newer request superseded this one
     const count = Number(result && result.count) || 0;
     els.devicesInput.value = count;
@@ -724,12 +738,15 @@ async function refreshDispatchedFromShipping() {
    DEVICE-TYPE TOGGLE
 ============================================================================ */
 
-/** Switch the whole dashboard between GSM and Wi-Fi. */
-function setDeviceType(type) {
-  const t = normType(type);
-  if (t === currentType) return;
-  currentType = t;
-
+/** Reflect the active customer + device type in the two toggles. */
+function syncScopeToggles() {
+  if (els.custBpclBtn && els.custIoclBtn) {
+    const bpcl = currentCustomer === 'BPCL';
+    els.custBpclBtn.classList.toggle('is-active', bpcl);
+    els.custIoclBtn.classList.toggle('is-active', !bpcl);
+    els.custBpclBtn.setAttribute('aria-selected', String(bpcl));
+    els.custIoclBtn.setAttribute('aria-selected', String(!bpcl));
+  }
   if (els.typeGsmBtn && els.typeWifiBtn) {
     const gsm = currentType === 'GSM';
     els.typeGsmBtn.classList.toggle('is-active', gsm);
@@ -737,8 +754,11 @@ function setDeviceType(type) {
     els.typeGsmBtn.setAttribute('aria-selected', String(gsm));
     els.typeWifiBtn.setAttribute('aria-selected', String(!gsm));
   }
+}
 
-  // Clear the manual fields so values aren't carried across types.
+/** Repaint the whole dashboard for the current customer + device type. */
+function repaintForScope() {
+  // Clear the manual fields so values aren't carried across scopes.
   els.packedInput.value = '';
   els.casesInput.value = '';
   clearFieldError('devices');
@@ -746,12 +766,29 @@ function setDeviceType(type) {
   clearFieldError('dispatched');
   clearFieldError('cases');
 
-  // Repaint everything for the newly selected type.
   updateDashboard();
   renderHistoryTable(els.searchInput.value || '');
   updateSerialPreview();
   refreshReadyFromDrive();
   refreshDispatchedFromShipping();
+}
+
+/** Switch customer (BPCL / IOCL) — the primary scope. */
+function setCustomer(customer) {
+  const c = normCustomer(customer);
+  if (c === currentCustomer) return;
+  currentCustomer = c;
+  syncScopeToggles();
+  repaintForScope();
+}
+
+/** Switch device type (GSM / Wi-Fi) — the sub scope. */
+function setDeviceType(type) {
+  const t = normType(type);
+  if (t === currentType) return;
+  currentType = t;
+  syncScopeToggles();
+  repaintForScope();
 }
 
 /* ============================================================================
@@ -924,6 +961,8 @@ async function init() {
   els.readyHint = document.getElementById('readyHint');
   els.recountDispatchedBtn = document.getElementById('recountDispatchedBtn');
   els.dispatchedHint = document.getElementById('dispatchedHint');
+  els.custBpclBtn = document.getElementById('custBpclBtn');
+  els.custIoclBtn = document.getElementById('custIoclBtn');
   els.typeGsmBtn = document.getElementById('typeGsmBtn');
   els.typeWifiBtn = document.getElementById('typeWifiBtn');
   els.packedError = document.getElementById('packedError');
@@ -988,6 +1027,8 @@ async function init() {
   els.retryBtn.addEventListener('click', refresh);
   els.recountBtn.addEventListener('click', refreshReadyFromDrive);
   els.recountDispatchedBtn.addEventListener('click', refreshDispatchedFromShipping);
+  els.custBpclBtn.addEventListener('click', () => setCustomer('BPCL'));
+  els.custIoclBtn.addEventListener('click', () => setCustomer('IOCL'));
   els.typeGsmBtn.addEventListener('click', () => setDeviceType('GSM'));
   els.typeWifiBtn.addEventListener('click', () => setDeviceType('WIFI'));
 
@@ -1056,6 +1097,7 @@ async function handleSubmit(event) {
     totalCasesInStock: newTotalStock,
     devicesDispatched: dispatched,
     deviceType: currentType,
+    customer: currentCustomer,
     createdAt: new Date().toISOString(),
   };
 
