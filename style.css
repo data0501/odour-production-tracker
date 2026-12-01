@@ -932,3 +932,22 @@ tr.row-offday:hover td {
   .type-switch__btn { padding: 8px 18px; flex: 1; }
   .type-switch__group { width: 100%; }
 }
+
+/* Scope switches container: customer (primary) + device-type (sub) */
+.scope-switch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 26px;
+  margin-bottom: 22px;
+}
+.scope-switch .type-switch { margin-bottom: 0; }
+/* Sub-toggle reads as secondary to the customer toggle */
+.type-switch--sub .type-switch__group { padding: 3px; }
+.type-switch--sub .type-switch__btn { padding: 6px 16px; font-size: 13px; }
+@media (max-width: 520px) {
+  .scope-switch { gap: 8px 14px; }
+  .scope-switch .type-switch { width: 100%; justify-content: space-between; }
+  .type-switch__group { flex: 1; }
+  .type-switch__btn { flex: 1; }
+}
