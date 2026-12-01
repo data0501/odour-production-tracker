@@ -31,7 +31,7 @@
     rel="stylesheet"
   />
 
-  <link rel="stylesheet" href="style.css?v=14" />
+  <link rel="stylesheet" href="style.css?v=15" />
 </head>
 <body>
   <!-- ============================= HEADER / APP BAR ============================= -->
@@ -83,12 +83,21 @@
   </header>
 
   <main class="container">
-    <!-- Device-type switch (GSM / Wi-Fi) — switches the WHOLE dashboard per type -->
-    <div class="type-switch">
-      <span class="type-switch__label">Device type</span>
-      <div class="type-switch__group" role="tablist" aria-label="Device type">
-        <button type="button" class="type-switch__btn is-active" id="typeGsmBtn" data-type="GSM" role="tab" aria-selected="true">GSM</button>
-        <button type="button" class="type-switch__btn" id="typeWifiBtn" data-type="WIFI" role="tab" aria-selected="false">Wi-Fi</button>
+    <!-- Scope switches: customer (BPCL/IOCL) wraps the device-type sub-toggle -->
+    <div class="scope-switch">
+      <div class="type-switch">
+        <span class="type-switch__label">Customer</span>
+        <div class="type-switch__group" role="tablist" aria-label="Customer">
+          <button type="button" class="type-switch__btn is-active" id="custBpclBtn" data-cust="BPCL" role="tab" aria-selected="true">BPCL</button>
+          <button type="button" class="type-switch__btn" id="custIoclBtn" data-cust="IOCL" role="tab" aria-selected="false">IOCL</button>
+        </div>
+      </div>
+      <div class="type-switch type-switch--sub">
+        <span class="type-switch__label">Device type</span>
+        <div class="type-switch__group" role="tablist" aria-label="Device type">
+          <button type="button" class="type-switch__btn is-active" id="typeGsmBtn" data-type="GSM" role="tab" aria-selected="true">GSM</button>
+          <button type="button" class="type-switch__btn" id="typeWifiBtn" data-type="WIFI" role="tab" aria-selected="false">Wi-Fi</button>
+        </div>
       </div>
     </div>
 
@@ -394,7 +403,7 @@
   </div>
 
   <!-- App logic (data layer, serial calc, table, validation) -->
-  <script src="script.js?v=14"></script>
+  <script src="script.js?v=15"></script>
 
   <!-- Theme toggle wiring (kept here so script.js stays untouched) -->
   <script>
