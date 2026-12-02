@@ -28,22 +28,13 @@ const CONFIG = {
   //   That is the only change needed. Leave it blank to stay in local demo mode.
   APPS_SCRIPT_URL: 'https://script.google.com/macros/s/AKfycbx5tnjq-aHfULd8J-MP4ZERMuLhoRyT0TJ0HmrsrWry4oQaGorsXUhY5tI-G20tF_SU/exec',
 
-  // Your real current last serial — the first new entry will build on this.
-  SERIAL_BASELINE: 1948,
-
-  // Running-total starting points — set these to your real current figures.
-  // The first new entry builds on them, exactly like SERIAL_BASELINE does.
-  TOTAL_DEVICES_READY_BASELINE: 0,   // assembled devices on hand, not yet packed
-  TOTAL_DEVICES_PACKED_BASELINE: 0,  // packed devices on hand, not yet dispatched
-  TOTAL_CASES_IN_STOCK_BASELINE: 0,  // printed cases currently in stock
-
-  // Per-(customer, type) starting points for serial + running totals (must match
-  // BASELINES in Code.gs). Set the IOCL serials to your real IOCL last serials.
+  // Per-(customer, type) starting totals as of the records start date
+  // (must match BASELINES in Code.gs). Standing stock figures to build on.
   BASELINES: {
-    'BPCL-GSM':  { serial: 72,   totalDevicesReady: 0, totalDevicesPacked: 0, totalCasesInStock: 0 }, // 0072
-    'BPCL-WIFI': { serial: 2500, totalDevicesReady: 0, totalDevicesPacked: 0, totalCasesInStock: 0 }, // 2500
-    'IOCL-GSM':  { serial: 0,    totalDevicesReady: 0, totalDevicesPacked: 0, totalCasesInStock: 0 }, // set me
-    'IOCL-WIFI': { serial: 0,    totalDevicesReady: 0, totalDevicesPacked: 0, totalCasesInStock: 0 }  // set me
+    'BPCL-GSM':  { totalDevicesReady: 11, totalDevicesPacked: 0,  totalCasesInStock: 0 },
+    'BPCL-WIFI': { totalDevicesReady: 81, totalDevicesPacked: 24, totalCasesInStock: 0 },
+    'IOCL-GSM':  { totalDevicesReady: 0,  totalDevicesPacked: 0,  totalCasesInStock: 0 },
+    'IOCL-WIFI': { totalDevicesReady: 0,  totalDevicesPacked: 0,  totalCasesInStock: 0 }
   },
 
   STORAGE_KEY: 'pe_odour_production_v1', // local persistence key (demo mode only)
@@ -57,7 +48,7 @@ function backendEnabled() {
 /* ----------------------------------------------------------------------------
    STATE
 ---------------------------------------------------------------------------- */
-// Each entry: { id, serial, date: 'YYYY-MM-DD', devicesReady, casesInStock, createdAt }
+// Each entry: { id, date, devicesReady, totalDevicesReady, devicesPacked, totalDevicesPacked, devicesDispatched, casesPrinted, totalCasesInStock, deviceType, customer, createdAt }
 let productionData = [];
 
 /* Cached DOM references (populated in init) */
@@ -97,15 +88,6 @@ function formatDate(iso) {
   return `${d}-${m}-${y}`;
 }
 
-/** Display a serial as a 4-digit zero-padded string (0072, 2500, 10234). */
-function fmtSerial(n) {
-  const num = Number(n);
-  if (!Number.isFinite(num)) return String(n);
-  const digits = String(Math.trunc(Math.abs(num)));
-  const padded = digits.length >= 4 ? digits : ('0000' + digits).slice(-4);
-  return (num < 0 ? '-' : '') + padded;
-}
-
 /** Parse a value to an integer; returns NaN when blank / invalid. */
 function toInt(value) {
   if (value === null || value === undefined || String(value).trim() === '') return NaN;
@@ -113,10 +95,9 @@ function toInt(value) {
   return Number.isInteger(n) ? n : NaN;
 }
 
-/** Sort helper — newest entry first (by createdAt, serial as tie-breaker). */
+/** Sort helper — newest entry first (by createdAt). */
 function byNewest(a, b) {
-  const t = new Date(b.createdAt) - new Date(a.createdAt);
-  return t !== 0 ? t : b.serial - a.serial;
+  return new Date(b.createdAt) - new Date(a.createdAt);
 }
 
 /** Normalize a device type to 'GSM' or 'WIFI' (blank/unknown -> GSM). */
@@ -138,12 +119,11 @@ function typedRows() {
   return productionData.filter((e) => rowType(e) === currentType && rowCustomer(e) === currentCustomer);
 }
 
-/** Baseline (serial + running totals) for a customer+type with no rows yet. */
+/** Baseline running totals for a customer+type with no rows yet. */
 function baselineFor(customer, type) {
   const b = CONFIG.BASELINES[normCustomer(customer) + '-' + normType(type)]
-    || { serial: 0, totalDevicesReady: 0, totalDevicesPacked: 0, totalCasesInStock: 0 };
+    || { totalDevicesReady: 0, totalDevicesPacked: 0, totalCasesInStock: 0 };
   return {
-    serial: b.serial,
     totalDevicesReady: b.totalDevicesReady,
     totalDevicesPacked: b.totalDevicesPacked,
     totalCasesInStock: b.totalCasesInStock,
@@ -156,8 +136,7 @@ function normalizeEntry(row) {
   // casesPrinted is the new column name; fall back to the old "casesInStock".
   const casesPrinted = Number(row.casesPrinted != null ? row.casesPrinted : row.casesInStock) || 0;
   return {
-    id: row.id || `row-${row.serial}-${dateRaw}`,
-    serial: Number(row.serial) || 0,
+    id: row.id || `row-${dateRaw}-${normCustomer(row.customer)}-${normType(row.deviceType)}`,
     // A date cell may arrive as a full ISO datetime — keep just the day.
     date: dateRaw.length >= 10 ? dateRaw.slice(0, 10) : dateRaw,
     devicesReady: Number(row.devicesReady) || 0,
@@ -174,29 +153,17 @@ function normalizeEntry(row) {
 }
 
 /**
- * Returns true when a date string ('YYYY-MM-DD') falls on a non-working day:
- *   • every Sunday
- *   • the 2nd Saturday of the month
- *   • the 4th Saturday of the month
- * Parsing with 'T00:00:00' forces local time, avoiding a midnight-UTC shift
- * that can move the date backwards by one day on some phones.
+ * Returns true when a date string ('YYYY-MM-DD') falls on a Sunday.
+ * 'T00:00:00' forces local time, avoiding a midnight-UTC shift on some phones.
  */
 function isOffDay(dateStr) {
-  const d   = new Date(dateStr + 'T00:00:00');
-  const day = d.getDay();          // 0 = Sunday, 6 = Saturday
-  if (day === 0) return true;      // every Sunday
-  if (day === 6) {
-    // Math.ceil(date / 7) → 1 for days 1–7, 2 for 8–14, 3 for 15–21, etc.
-    const week = Math.ceil(d.getDate() / 7);
-    return week === 2 || week === 4; // 2nd or 4th Saturday
-  }
-  return false;
+  const d = new Date(dateStr + 'T00:00:00');
+  return d.getDay() === 0; // every Sunday
 }
 
 /**
- * Last serial number from entries dated strictly BEFORE targetDate.
- * Used when a backdated date is selected, so the serial calculator shows the
- * correct baseline for that day rather than the current last serial.
+ * Running totals (ready / packed / stock) as of targetDate for the current
+ * customer+type — the latest row on or before that date, or the baseline.
  */
 function getStateAsOfDate(targetDate) {
   const prior = typedRows()
@@ -204,12 +171,10 @@ function getStateAsOfDate(targetDate) {
     .sort((a, b) =>
       b.date.localeCompare(a.date)
       || (new Date(b.createdAt) - new Date(a.createdAt))
-      || b.serial - a.serial
     );
   if (prior.length) {
     const p = prior[0];
     return {
-      serial: p.serial,
       totalDevicesReady: p.totalDevicesReady,
       totalDevicesPacked: p.totalDevicesPacked,
       totalCasesInStock: p.totalCasesInStock,
@@ -267,7 +232,7 @@ async function fetchWithRetry(url, options = {}, retries = 3, delay = 1800, time
 
 /**
  * Ask the Apps Script how many finished devices are in the QC Drive folders for
- * a date (DD-MM-YYYY) — i.e. the files under SOHAM + SARVESH + PETER + CHAITAN
+ * a date (DD-MM-YYYY) — i.e. the files under SOHAM + SARVESH + PETER + CHAITAN + VISHNU
  * for that day. Returns { date, count, breakdown }.
  */
 async function fetchReadyCount(dateDDMMYYYY, customer, type) {
@@ -339,12 +304,13 @@ async function verifySaveSucceeded(entry) {
     await new Promise((r) => setTimeout(r, 2000));
     // Reload from the Sheet.
     await loadProductionData();
-    // Check if this entry (by serial, date, and devicesReady) now exists.
+    // Check if this entry (by date, type, customer, devicesReady) now exists.
     return productionData.some(
       (e) =>
-        e.serial === entry.serial &&
         e.date === entry.date &&
-        e.devicesReady === entry.devicesReady
+        e.devicesReady === entry.devicesReady &&
+        e.deviceType === entry.deviceType &&
+        e.customer === entry.customer
     );
   } catch (_) {
     // If we can't even load to verify, assume worst-case: the save failed.
@@ -406,14 +372,7 @@ function latestEntry() {
   return rows.slice().sort((a, b) =>
     b.date.localeCompare(a.date)
     || (new Date(b.createdAt) - new Date(a.createdAt))
-    || b.serial - a.serial
   )[0];
-}
-
-/** Latest device serial, or the baseline if there are no entries yet. */
-function getCurrentLastSerial() {
-  const e = latestEntry();
-  return e ? e.serial : baselineFor(currentCustomer, currentType).serial;
 }
 
 /** Latest running total of assembled-but-not-dispatched devices. */
@@ -434,18 +393,12 @@ function getLatestTotalCasesInStock() {
   return e ? e.totalCasesInStock : baselineFor(currentCustomer, currentType).totalCasesInStock;
 }
 
-/** New last serial = current last serial + devices produced. */
-function calculateNextSerialNumber(currentSerial, devicesReady) {
-  return currentSerial + devicesReady;
-}
-
 /* ============================================================================
    RENDERING
 ============================================================================ */
 
 /** Set all five card values at once (used for loading / error placeholders). */
 function setCards(text) {
-  els.cardLastSerial.textContent = text;
   els.cardTotalDevicesReady.textContent = text;
   els.cardTotalDevicesPacked.textContent = text;
   els.cardTotalDevicesInHand.textContent = text;
@@ -454,7 +407,6 @@ function setCards(text) {
 
 /** Update the summary cards from current state. */
 function updateDashboard() {
-  els.cardLastSerial.textContent = fmtSerial(getCurrentLastSerial());
   els.cardTotalDevicesReady.textContent = getLatestTotalDevicesReady();
   els.cardTotalDevicesPacked.textContent = getLatestTotalDevicesPacked();
   // In hand = ready (loose) + packed, both still on the premises
@@ -473,7 +425,7 @@ function showTableStatus(state) {
 
 /**
  * Render the history table, optionally filtered by a search term.
- * Matches against the displayed date (DD-MM-YYYY) or the serial number.
+ * Matches against the displayed date (DD-MM-YYYY).
  */
 function renderHistoryTable(filterText = '') {
   const query = filterText.trim().toLowerCase();
@@ -483,19 +435,16 @@ function renderHistoryTable(filterText = '') {
     .filter((e) => {
       if (!query) return true;
       const dateStr = formatDate(e.date).toLowerCase();
-      const serialStr = String(e.serial);
-      const serialPad = fmtSerial(e.serial);
-      return dateStr.includes(query) || serialStr.includes(query) || serialPad.includes(query);
+      return dateStr.includes(query);
     });
 
   // Build all rows in one pass, then swap in — avoids layout thrash.
-  // Off days (2nd/4th Saturday, every Sunday) get a gray highlight.
+  // Sundays get a gray highlight.
   els.historyBody.innerHTML = rows
     .map((e) => {
       const off = isOffDay(e.date);
       return `
       <tr${off ? ' class="row-offday"' : ''}>
-        <td class="cell-serial">${fmtSerial(e.serial)}</td>
         <td class="cell-muted">${formatDate(e.date)}${off ? ' <span class="offday-badge">Off</span>' : ''}</td>
         <td class="ta-right cell-num">${e.devicesReady}</td>
         <td class="ta-right cell-num cell-strong">${e.totalDevicesReady}</td>
@@ -516,7 +465,7 @@ function renderHistoryTable(filterText = '') {
     els.emptyTitle.textContent = noData ? 'No entries in your Sheet yet' : 'No matching entries';
     els.emptyText.textContent = noData
       ? 'Use the form on the left to log today\'s production — it will save directly to your Google Sheet.'
-      : 'Try a different date or serial number.';
+      : 'Try a different date.';
   }
 
   els.resultCount.textContent = query
@@ -524,16 +473,12 @@ function renderHistoryTable(filterText = '') {
     : `${typedRows().length} total`;
 }
 
-/**
- * Live-update the serial calculation inside the form as the engineer types.
- * Current serial stays put; the new serial reflects "current + devices".
- */
+/** Live-update the running-totals preview in the form as the engineer types. */
 function updateSerialPreview() {
-  // Use the selected date so backdated entries show the right baselines.
+  // Live preview of the running totals this entry will produce.
   const selectedDate = (els.dateInput && els.dateInput.value) ? els.dateInput.value : todayISO();
   const base = getStateAsOfDate(selectedDate);
 
-  // Clamp typed values to >= 0; treat blank/invalid as 0 for the live preview.
   const devRaw = toInt(els.devicesInput.value);
   const packRaw = toInt(els.packedInput.value);
   const dispRaw = toInt(els.dispatchedInput.value);
@@ -543,40 +488,13 @@ function updateSerialPreview() {
   const dispatched = Number.isNaN(dispRaw) ? 0 : Math.max(0, dispRaw);
   const printed = Number.isNaN(prRaw) ? 0 : Math.max(0, prRaw);
 
-  // --- Serial box (hero) ---
-  els.currentSerial.textContent = fmtSerial(base.serial);
-  const nextSerial = calculateNextSerialNumber(base.serial, devices);
-  setSerialText(els.newSerial, fmtSerial(nextSerial));
-  if (devices > 0) {
-    els.serialBox.classList.add('is-active');
-    els.newSerial.classList.remove('serial-box__value--muted');
-    els.serialDelta.textContent = `+${devices}`;
-  } else {
-    els.serialBox.classList.remove('is-active');
-    els.newSerial.classList.add('serial-box__value--muted');
-    els.serialDelta.textContent = '';
-  }
-
-  // --- Running totals preview ---
-  // ready:  + assembled  − packed
-  // packed: + packed     − dispatched
-  // stock:  + printed
+  // ready:  + assembled − packed ; packed: + packed − dispatched ; stock: + printed
   const newTotalReady = base.totalDevicesReady + devices - packed;
   const newTotalPacked = base.totalDevicesPacked + packed - dispatched;
   const newTotalStock = base.totalCasesInStock + printed;
   if (els.previewTotalReady) els.previewTotalReady.textContent = newTotalReady;
   if (els.previewTotalPacked) els.previewTotalPacked.textContent = newTotalPacked;
   if (els.previewTotalStock) els.previewTotalStock.textContent = newTotalStock;
-}
-
-/** Update a serial value and pulse it briefly when it actually changes. */
-function setSerialText(node, value) {
-  const str = String(value);
-  if (node.textContent === str) return;
-  node.textContent = str;
-  node.classList.remove('pulse');
-  void node.offsetWidth; // reflow so the animation can retrigger
-  node.classList.add('pulse');
 }
 
 /* ============================================================================
@@ -612,7 +530,7 @@ function setReadyMode(mode, info) {
   if (mode === 'ok') {
     input.readOnly = true;
     const b = (info && info.breakdown) || {};
-    const parts = ['SOHAM', 'SARVESH', 'PETER', 'CHAITAN']
+    const parts = ['SOHAM', 'SARVESH', 'PETER', 'CHAITAN', 'VISHNU']
       .map((person) => person + ' ' + (Number(b[person]) || 0))
       .join('  ·  ');
     hint.textContent = (info && info.date ? info.date + '  —  ' : '') + parts;
@@ -909,30 +827,7 @@ function setSaving(on) {
    SEED DATA  (demo only) — realistic history so the dashboard looks live.
    Serials are continuous; dates are generated relative to today.
 ============================================================================ */
-function seedData() {
-  const today = new Date();
-  const daysAgo = [12, 11, 9, 8, 6, 4, 1, 0];
-  const devices = [30, 26, 34, 22, 31, 29, 28, 35];
-  const cases = [24, 18, 27, 15, 21, 16, 22, 19];
-
-  let serial = CONFIG.SERIAL_BASELINE; // 1600 before the first batch
-  const entries = [];
-
-  for (let i = 0; i < daysAgo.length; i++) {
-    serial += devices[i]; // continuous serial numbering
-    const d = new Date(today);
-    d.setDate(today.getDate() - daysAgo[i]);
-    entries.push({
-      id: `seed-${i}`,
-      serial,
-      date: toISO(d),
-      devicesReady: devices[i],
-      casesInStock: cases[i],
-      createdAt: new Date(d.getTime() + i * 1000).toISOString(), // deterministic order
-    });
-  }
-  return entries; // ends at serial 1835 for "today" — matches the spec example
-}
+function seedData() { return []; /* demo seed unused in live mode */ }
 
 /* ============================================================================
    INIT / WIRING
@@ -940,7 +835,6 @@ function seedData() {
 async function init() {
   // Cache DOM
   els.headerDate = document.getElementById('headerDate');
-  els.cardLastSerial = document.getElementById('cardLastSerial');
   els.cardTotalDevicesReady = document.getElementById('cardTotalDevicesReady');
   els.cardTotalDevicesPacked = document.getElementById('cardTotalDevicesPacked');
   els.cardTotalDevicesInHand = document.getElementById('cardTotalDevicesInHand');
@@ -974,11 +868,6 @@ async function init() {
   els.saveBtn = document.getElementById('saveBtn');
   els.btnLabel = document.getElementById('btnLabel');
 
-  els.serialBox = document.querySelector('.serial-box');
-  els.currentSerial = document.getElementById('currentSerial');
-  els.newSerial = document.getElementById('newSerial');
-  els.serialDelta = document.getElementById('serialDelta');
-
   els.searchInput = document.getElementById('searchInput');
   els.historyTable = document.getElementById('historyTable');
   els.historyBody = document.getElementById('historyBody');
@@ -1003,8 +892,7 @@ async function init() {
   els.dateInput.value = todayISO();
 
   // Events
-  // When the date changes, recalculate the serial baseline immediately so
-  // the engineer sees the correct "current serial" for that date.
+  // When the date changes, recompute the totals preview and re-count ready/dispatched.
   els.dateInput.addEventListener('change', () => { updateSerialPreview(); refreshReadyFromDrive(); refreshDispatchedFromShipping(); });
   els.devicesInput.addEventListener('input', () => {
     clearFieldError('devices');
@@ -1080,14 +968,12 @@ async function handleSubmit(event) {
 
   // Date-aware baseline so backdated entries carry the correct running figures.
   const base = getStateAsOfDate(entryDate);
-  const newSerial = calculateNextSerialNumber(base.serial, devices);
   const newTotalReady = base.totalDevicesReady + devices - packed;      // ready loses packed
   const newTotalPacked = base.totalDevicesPacked + packed - dispatched; // packed gains, dispatch drains
   const newTotalStock = base.totalCasesInStock + printed;
 
   const entry = {
     id: `e-${Date.now()}`,
-    serial: newSerial,
     date: entryDate,
     devicesReady: devices,
     totalDevicesReady: newTotalReady,
@@ -1147,7 +1033,7 @@ async function handleSubmit(event) {
   refreshDispatchedFromShipping(); // re-count dispatched for today
   els.packedInput.focus();
 
-  showToast('success', 'Production updated', `New last serial is ${fmtSerial(newSerial)}.`);
+  showToast('success', 'Production updated', `Total devices ready is now ${newTotalReady}.`);
 }
 
 /** Briefly flash the top row after a successful save (if it's visible). */
