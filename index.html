@@ -31,7 +31,7 @@
     rel="stylesheet"
   />
 
-  <link rel="stylesheet" href="style.css?v=15" />
+  <link rel="stylesheet" href="style.css?v=16" />
 </head>
 <body>
   <!-- ============================= HEADER / APP BAR ============================= -->
@@ -107,21 +107,6 @@
 
       <div class="cards-grid">
         <!-- Card 1 -->
-        <article class="card" style="--stagger: 0">
-          <div class="card__top">
-            <span class="card__icon card__icon--primary" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
-                   stroke-linecap="round" stroke-linejoin="round">
-                <path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18" />
-              </svg>
-            </span>
-          </div>
-          <div class="card__value tnum" id="cardLastSerial">—</div>
-          <div class="card__label">Last device serial no.</div>
-          <div class="card__sub">Most recent unit produced</div>
-        </article>
-
-        <!-- Card 2 -->
         <article class="card" style="--stagger: 1">
           <div class="card__top">
             <span class="card__icon card__icon--success" aria-hidden="true">
@@ -267,27 +252,6 @@
 
           
 
-          <!-- Signature element: live serial calculation -->
-          <div class="serial-box" aria-live="polite">
-            <div class="serial-box__side">
-              <span class="serial-box__label">Current last serial</span>
-              <span class="serial-box__value serial-box__value--muted tnum" id="currentSerial">—</span>
-            </div>
-
-            <div class="serial-box__arrow" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                   stroke-linecap="round" stroke-linejoin="round">
-                <path d="M5 12h14M13 6l6 6-6 6" />
-              </svg>
-              <span class="serial-box__delta" id="serialDelta"></span>
-            </div>
-
-            <div class="serial-box__side serial-box__side--new">
-              <span class="serial-box__label">New last serial</span>
-              <span class="serial-box__value tnum" id="newSerial">—</span>
-            </div>
-          </div>
-
           <!-- Live preview of the running totals this entry will produce -->
           <div class="totals-preview" aria-live="polite">
             <div class="totals-preview__item">
@@ -340,7 +304,6 @@
           <table class="table" id="historyTable">
             <thead>
               <tr>
-                <th scope="col">Last device SR</th>
                 <th scope="col">Date</th>
                 <th scope="col" class="ta-right">Ready today</th>
                 <th scope="col" class="ta-right">Total ready</th>
@@ -403,7 +366,7 @@
   </div>
 
   <!-- App logic (data layer, serial calc, table, validation) -->
-  <script src="script.js?v=15"></script>
+  <script src="script.js?v=16"></script>
 
   <!-- Theme toggle wiring (kept here so script.js stays untouched) -->
   <script>
