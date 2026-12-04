@@ -552,6 +552,28 @@ function updateSerialPreview() {
 // Guards against out-of-order responses when the date changes quickly.
 let countsToken = 0;
 
+// Per-line "who counted it" breakdown from the QC Drive, keyed by combo.
+// e.g. { 'BPCL-WIFI': { SOHAM: 0, SARVESH: 0, PETER: 6, CHAITAN: 0, VISHNU: 0 } }
+let readyBreakdowns = {};
+const QC_PEOPLE_DISPLAY = ['SOHAM', 'SARVESH', 'PETER', 'CHAITAN', 'VISHNU'];
+
+/** Show the QC-person breakdown for the currently selected line. */
+function renderReadyBreakdown() {
+  if (!els.readyBreakdown) return;
+  const b = readyBreakdowns[selectedKey()];
+  if (!b) { els.readyBreakdown.hidden = true; return; }
+  if (els.breakdownScope) els.breakdownScope.textContent = comboLabel(currentCustomer, currentType);
+  if (els.breakdownPeople) {
+    els.breakdownPeople.innerHTML = QC_PEOPLE_DISPLAY
+      .map((p) => {
+        const n = Number(b[p]) || 0;
+        return `<span class="person${n > 0 ? ' person--has' : ''}">${p}&nbsp;<b>${n}</b></span>`;
+      })
+      .join('');
+  }
+  els.readyBreakdown.hidden = false;
+}
+
 /** Loading/idle state for the whole entry table. */
 function setCountsLoading(on) {
   if (els.recountBtn) els.recountBtn.disabled = on;
@@ -578,6 +600,8 @@ async function refreshAllCounts() {
 
   const myToken = ++countsToken;
   setCountsLoading(true);
+  readyBreakdowns = {};
+  if (els.readyBreakdown) els.readyBreakdown.hidden = true;
   COMBOS.forEach((c) => {
     if (els.ready[c.key]) { els.ready[c.key].value = ''; els.ready[c.key].readOnly = true; }
     if (els.disp[c.key]) { els.disp[c.key].value = ''; els.disp[c.key].readOnly = true; }
@@ -588,7 +612,7 @@ async function refreshAllCounts() {
   COMBOS.forEach((c) => {
     tasks.push(
       fetchReadyCount(ddmmyyyy, c.customer, c.type)
-        .then((r) => ({ kind: 'ready', key: c.key, count: Number(r && r.count) || 0, ok: true }))
+        .then((r) => ({ kind: 'ready', key: c.key, count: Number(r && r.count) || 0, breakdown: (r && r.breakdown) || {}, ok: true }))
         .catch(() => ({ kind: 'ready', key: c.key, ok: false }))
     );
     tasks.push(
@@ -609,6 +633,13 @@ async function refreshAllCounts() {
       input.value = r.count;
       input.readOnly = true;
       input.classList.remove('is-error');
+      if (r.kind === 'ready') {
+        readyBreakdowns[r.key] = r.breakdown || {};
+        // Tooltip on the Ready cell: who counted this line's devices.
+        input.title = QC_PEOPLE_DISPLAY
+          .map((p) => p + ' ' + (Number((r.breakdown || {})[p]) || 0))
+          .join(' · ');
+      }
     } else {
       anyErr = true;
       input.readOnly = false; // let the engineer type it so a save isn't blocked
@@ -622,6 +653,7 @@ async function refreshAllCounts() {
       ? "Couldn't reach Google for some lines — type those in, or press Recount."
       : (ddmmyyyy + '  —  Ready from QC Drive · Dispatched from SHIPPING DATA');
   }
+  renderReadyBreakdown();
   updateSerialPreview();
 }
 
@@ -663,7 +695,7 @@ function repaintForScope() {
   clearFieldError('cases');
 
   highlightSelectedRow();
-  if (els.casesScopeNote) els.casesScopeNote.textContent = comboLabel(currentCustomer, currentType);
+  renderReadyBreakdown();
   updateDashboard();
   renderHistoryTable(els.searchInput.value || '');
   updateSerialPreview();
@@ -816,10 +848,13 @@ async function init() {
     els.rows[c.key] = document.querySelector('tr[data-combo="' + c.key + '"]');
   });
 
+  els.readyBreakdown = document.getElementById('readyBreakdown');
+  els.breakdownScope = document.getElementById('breakdownScope');
+  els.breakdownPeople = document.getElementById('breakdownPeople');
+
   els.casesInput = document.getElementById('casesInput');
   els.casesField = document.getElementById('casesField');
   els.casesError = document.getElementById('casesError');
-  els.casesScopeNote = document.getElementById('casesScopeNote');
 
   els.custBpclBtn = document.getElementById('custBpclBtn');
   els.custIoclBtn = document.getElementById('custIoclBtn');
@@ -887,10 +922,9 @@ async function init() {
   els.typeGsmBtn.addEventListener('click', () => setDeviceType('GSM'));
   els.typeWifiBtn.addEventListener('click', () => setDeviceType('WIFI'));
 
-  // Reflect the initial scope in the toggles + cases/preview notes.
+  // Reflect the initial scope in the toggles + notes.
   syncScopeToggles();
   highlightSelectedRow();
-  if (els.casesScopeNote) els.casesScopeNote.textContent = comboLabel(currentCustomer, currentType);
 
   // Load + first paint
   await refresh();
@@ -932,19 +966,19 @@ async function handleSubmit(event) {
   if (!validateForm()) return;
 
   const entryDate = els.dateInput.value || todayISO();
-  const selKey = selectedKey();
   const casesRaw = els.casesInput.value.trim();
   const cases = casesRaw === '' ? 0 : Math.max(0, toInt(casesRaw) || 0);
   const createdAt = new Date().toISOString();
 
   // Build all four entries up front, from the current (pre-save) state. The
   // four lines are independent, so order doesn't matter and there's no
-  // cross-contamination. Cases printed applies to the selected line only.
+  // cross-contamination. The same cases are used across all lines, so the
+  // Cases-printed figure is applied to every line.
   const entries = COMBOS.map((c, i) => {
     const ready = cellInt(els.ready[c.key]);
     const packed = cellInt(els.packed[c.key]);
     const dispatched = cellInt(els.disp[c.key]);
-    const printed = c.key === selKey ? cases : 0;
+    const printed = cases;
     const base = stateAsOfDateFor(c.customer, c.type, entryDate);
     return {
       id: `e-${Date.now()}-${i}`,
