@@ -329,7 +329,7 @@ button { font-family: inherit; }
 .main-grid {
   display: grid;
   /* Left panel widened so the four-line entry table fits without a scrollbar. */
-  grid-template-columns: 500px minmax(0, 1fr);
+  grid-template-columns: 448px minmax(0, 1fr);
   gap: 18px;
   align-items: start;
 }
@@ -946,6 +946,55 @@ tr.row-offday:hover td {
 
   .table thead th,
   .table tbody td { padding: 11px 13px; }
+}
+
+/* Narrow screens: the four-line entry table stacks into one card per line, so
+   Ready / Packed / Dispatched are all visible with no horizontal scrollbar. */
+@media (max-width: 600px) {
+  .entry-table-wrap {
+    overflow: visible;
+    border: none;
+    background: transparent;
+  }
+  .entry-table thead { display: none; }
+  .entry-table,
+  .entry-table tbody,
+  .entry-table tr,
+  .entry-table th,
+  .entry-table td { display: block; width: auto; }
+  .entry-table tbody tr {
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    background: var(--card);
+    padding: 10px 12px;
+    margin-bottom: 10px;
+  }
+  .entry-table tbody tr.is-selected {
+    background: var(--primary-soft);
+    border-color: var(--primary);
+  }
+  .entry-table tbody tr + tr th,
+  .entry-table tbody tr + tr td { border-top: none; }
+  .entry-table tbody th {
+    padding: 0 0 8px;
+    margin-bottom: 8px;
+    border-bottom: 1px dashed var(--border);
+    white-space: normal;
+  }
+  .entry-table tbody td {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 5px 0;
+  }
+  .entry-table tbody td::before {
+    content: attr(data-label);
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .input--cell { width: 128px; min-width: 0; flex: 0 0 auto; }
 }
 
 /* Phone portrait: single-column cards, tighter serial box */
