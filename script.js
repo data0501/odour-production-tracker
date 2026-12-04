@@ -571,7 +571,10 @@ function renderReadyBreakdown() {
     els.breakdownPeople.innerHTML = QC_PEOPLE_DISPLAY
       .map((p) => {
         const n = Number(b[p]) || 0;
-        return `<span class="person${n > 0 ? ' person--has' : ''}">${p}&nbsp;<b>${n}</b></span>`;
+        return `<span class="person${n > 0 ? ' person--has' : ''}">`
+          + `<span class="person__name">${p}</span>`
+          + `<span class="person__n">${n}</span>`
+          + `</span>`;
       })
       .join('');
   }
