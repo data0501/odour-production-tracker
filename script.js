@@ -277,7 +277,8 @@ async function fetchReadyCount(dateDDMMYYYY, customer, type) {
     + '&customer=' + encodeURIComponent(customer || 'BPCL')
     + '&type=' + encodeURIComponent(type || 'GSM')
     + '&t=' + Date.now();
-  const res = await fetchWithRetry(url, { method: 'GET' });
+  // Eight of these fire together right after load; give a warming instance room.
+  const res = await fetchWithRetry(url, { method: 'GET' }, 3, 2000, 22000);
   if (!res.ok) throw new Error('Ready-count failed with status ' + res.status);
   return res.json();
 }
@@ -293,7 +294,7 @@ async function fetchDispatchedCount(isoDate, customer, type) {
     + '&customer=' + encodeURIComponent(customer || 'BPCL')
     + '&type=' + encodeURIComponent(type || 'GSM')
     + '&t=' + Date.now();
-  const res = await fetchWithRetry(url, { method: 'GET' });
+  const res = await fetchWithRetry(url, { method: 'GET' }, 3, 2000, 22000);
   if (!res.ok) throw new Error('Dispatched-count failed with status ' + res.status);
   return res.json();
 }
@@ -307,7 +308,10 @@ async function loadProductionData() {
   if (backendEnabled()) {
     // Cache-buster keeps the browser from serving a stale copy.
     const url = CONFIG.APPS_SCRIPT_URL + '?t=' + Date.now();
-    const res = await fetchWithRetry(url, { method: 'GET' });
+    // This is the FIRST request of the session, so it eats the Apps Script
+    // cold-start cost (the script opens three spreadsheets + Drive). Give it
+    // plenty of room: up to 4 tries at 35s each, with longer pauses between.
+    const res = await fetchWithRetry(url, { method: 'GET' }, 4, 2500, 35000);
     if (!res.ok) throw new Error('Load failed with status ' + res.status);
 
     let rows;
