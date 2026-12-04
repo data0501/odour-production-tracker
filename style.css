@@ -328,7 +328,8 @@ button { font-family: inherit; }
 /* --------------------------- Form + history grid ------------------------- */
 .main-grid {
   display: grid;
-  grid-template-columns: 380px minmax(0, 1fr);
+  /* Left panel widened so the four-line entry table fits without a scrollbar. */
+  grid-template-columns: 448px minmax(0, 1fr);
   gap: 18px;
   align-items: start;
 }
