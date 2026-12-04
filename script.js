@@ -28,13 +28,19 @@ const CONFIG = {
   //   That is the only change needed. Leave it blank to stay in local demo mode.
   APPS_SCRIPT_URL: 'https://script.google.com/macros/s/AKfycbx5tnjq-aHfULd8J-MP4ZERMuLhoRyT0TJ0HmrsrWry4oQaGorsXUhY5tI-G20tF_SU/exec',
 
-  // Per-(customer, type) starting totals as of the records start date
+  // Records start date (YYYY-MM-DD). The BASELINES below ARE the totals as of
+  // this morning; only rows dated on/after this count. Anything earlier in the
+  // Sheet (e.g. older auto-logs) is ignored so a re-baseline always holds.
+  // (Must match RECORDS_START in Code.gs.)
+  RECORDS_START: '2026-12-04',
+
+  // Per-(customer, type) starting totals as of RECORDS_START
   // (must match BASELINES in Code.gs). Standing stock figures to build on.
   BASELINES: {
-    'BPCL-GSM':  { totalDevicesReady: 11, totalDevicesPacked: 0,  totalCasesInStock: 0 },
-    'BPCL-WIFI': { totalDevicesReady: 81, totalDevicesPacked: 24, totalCasesInStock: 0 },
-    'IOCL-GSM':  { totalDevicesReady: 0,  totalDevicesPacked: 0,  totalCasesInStock: 0 },
-    'IOCL-WIFI': { totalDevicesReady: 0,  totalDevicesPacked: 0,  totalCasesInStock: 0 }
+    'BPCL-GSM':  { totalDevicesReady: 11,  totalDevicesPacked: 0,  totalCasesInStock: 0 },
+    'BPCL-WIFI': { totalDevicesReady: 107, totalDevicesPacked: 32, totalCasesInStock: 0 },
+    'IOCL-GSM':  { totalDevicesReady: 0,   totalDevicesPacked: 5,  totalCasesInStock: 0 },
+    'IOCL-WIFI': { totalDevicesReady: 0,   totalDevicesPacked: 0,  totalCasesInStock: 0 }
   },
 
   STORAGE_KEY: 'pe_odour_production_v1', // local persistence key (demo mode only)
@@ -114,9 +120,15 @@ function normCustomer(c) {
 function rowType(e) { return normType(e.deviceType); }
 function rowCustomer(e) { return normCustomer(e.customer); }
 
-/** Entries for the currently selected customer AND device type. */
+/** Entries for the currently selected customer AND device type, limited to the
+ *  current records era (on/after CONFIG.RECORDS_START). Older rows are ignored
+ *  so the baseline above always represents the true floor as of that date. */
 function typedRows() {
-  return productionData.filter((e) => rowType(e) === currentType && rowCustomer(e) === currentCustomer);
+  const start = CONFIG.RECORDS_START || '';
+  return productionData.filter((e) =>
+    rowType(e) === currentType
+    && rowCustomer(e) === currentCustomer
+    && String(e.date) >= start);
 }
 
 /** Baseline running totals for a customer+type with no rows yet. */
