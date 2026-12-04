@@ -4,6 +4,12 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 
+  <!-- Never cache this page itself, so a new deploy loads immediately instead of
+       the browser serving a stale index.html that points at old CSS/JS. -->
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
+
   <!-- Set the theme BEFORE the page paints, so there's no light/dark flash.
        (Reads a saved choice, otherwise follows the device setting.) -->
   <script>
@@ -31,7 +37,7 @@
     rel="stylesheet"
   />
 
-  <link rel="stylesheet" href="style.css?v=21" />
+  <link rel="stylesheet" href="style.css?v=23" />
 </head>
 <body>
   <!-- ============================= HEADER / APP BAR ============================= -->
@@ -378,7 +384,7 @@
   </div>
 
   <!-- App logic (data layer, counts, table, validation) -->
-  <script src="script.js?v=21"></script>
+  <script src="script.js?v=23"></script>
 
   <!-- Theme toggle wiring (kept here so script.js stays untouched) -->
   <script>
