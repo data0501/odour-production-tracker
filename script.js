@@ -251,9 +251,10 @@ async function fetchReadyCount(dateDDMMYYYY, customer, type) {
  * YYYY-MM-DD) — rows in SHIPPING DATA whose PACKED DATE is that day.
  * Returns { date, count }.
  */
-async function fetchDispatchedCount(isoDate, type) {
+async function fetchDispatchedCount(isoDate, customer, type) {
   const url = CONFIG.APPS_SCRIPT_URL
     + '?action=dispatchedCount&date=' + encodeURIComponent(isoDate)
+    + '&customer=' + encodeURIComponent(customer || 'BPCL')
     + '&type=' + encodeURIComponent(type || 'GSM')
     + '&t=' + Date.now();
   const res = await fetchWithRetry(url, { method: 'GET' });
@@ -639,7 +640,7 @@ async function refreshDispatchedFromShipping() {
   const myToken = ++dispatchedCountToken;
   setDispatchedMode('loading');
   try {
-    const result = await fetchDispatchedCount(iso, currentType);
+    const result = await fetchDispatchedCount(iso, currentCustomer, currentType);
     if (myToken !== dispatchedCountToken) return;
     els.dispatchedInput.value = Number(result && result.count) || 0;
     setDispatchedMode('ok', result);
