@@ -31,7 +31,7 @@
     rel="stylesheet"
   />
 
-  <link rel="stylesheet" href="style.css?v=19" />
+  <link rel="stylesheet" href="style.css?v=20" />
 </head>
 <body>
   <!-- ============================= HEADER / APP BAR ============================= -->
@@ -177,7 +177,7 @@
       <section class="panel" aria-labelledby="entry-heading">
         <div class="panel__head">
           <h2 id="entry-heading" class="panel__title">Log today's production</h2>
-          <p class="panel__desc">Enter the day's numbers — serial and totals update themselves.</p>
+          <p class="panel__desc">Enter the day's numbers — totals update themselves.</p>
         </div>
 
         <form id="productionForm" class="form" novalidate>
@@ -306,8 +306,8 @@
             </svg>
             <input
               type="search" id="searchInput" class="search__input"
-              placeholder="Search by date or serial…" autocomplete="off"
-              aria-label="Search production history by date or serial number"
+              placeholder="Search by date…" autocomplete="off"
+              aria-label="Search production history by date"
             />
           </div>
         </div>
@@ -337,7 +337,7 @@
               <path d="m21 21-4.3-4.3" />
             </svg>
             <p class="empty-state__title" id="emptyTitle">No matching entries</p>
-            <p class="empty-state__text" id="emptyText">Try a different date or serial number.</p>
+            <p class="empty-state__text" id="emptyText">Try a different date.</p>
           </div>
 
           <!-- Loading state (live mode) -->
@@ -377,8 +377,8 @@
     </div>
   </div>
 
-  <!-- App logic (data layer, serial calc, table, validation) -->
-  <script src="script.js?v=19"></script>
+  <!-- App logic (data layer, counts, table, validation) -->
+  <script src="script.js?v=20"></script>
 
   <!-- Theme toggle wiring (kept here so script.js stays untouched) -->
   <script>
