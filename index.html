@@ -31,7 +31,7 @@
     rel="stylesheet"
   />
 
-  <link rel="stylesheet" href="style.css?v=18" />
+  <link rel="stylesheet" href="style.css?v=19" />
 </head>
 <body>
   <!-- ============================= HEADER / APP BAR ============================= -->
@@ -241,18 +241,25 @@
               </table>
             </div>
             <p class="field__hint" id="entryHint">Ready counts from the QC Drive; Dispatched from SHIPPING DATA. Enter Packed for each line that packed today.</p>
+
+            <!-- Who counted the Ready devices for the selected line (QC Drive) -->
+            <div class="ready-breakdown" id="readyBreakdown" hidden>
+              <span class="ready-breakdown__title">Ready in <span id="breakdownScope">BPCL · Wi-Fi</span> by person</span>
+              <span class="ready-breakdown__people" id="breakdownPeople"></span>
+            </div>
+
             <p class="field__error" id="entryError"></p>
           </div>
 
-          <!-- Cases printed today — applies to the selected line shown by the toggles -->
+          <!-- Cases printed today — one figure shared across all four lines -->
           <div class="field" id="casesField">
-            <label class="field__label" for="casesInput">Cases printed today <span class="label-note" id="casesScopeNote">(BPCL · GSM)</span></label>
+            <label class="field__label" for="casesInput">Cases printed today</label>
             <input
               type="number" id="casesInput" class="input"
               inputmode="numeric" min="0" step="1"
               placeholder="e.g. 20" autocomplete="off"
             />
-            <p class="field__hint">Added to “Total cases in stock” for the line selected above. Other lines save with 0.</p>
+            <p class="field__hint">The same cases are used for all four lines, so this is added to “Total cases in stock” for every line.</p>
             <p class="field__error" id="casesError"></p>
           </div>
 
@@ -371,7 +378,7 @@
   </div>
 
   <!-- App logic (data layer, serial calc, table, validation) -->
-  <script src="script.js?v=18"></script>
+  <script src="script.js?v=19"></script>
 
   <!-- Theme toggle wiring (kept here so script.js stays untouched) -->
   <script>
