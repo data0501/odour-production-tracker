@@ -120,15 +120,34 @@ function normCustomer(c) {
 function rowType(e) { return normType(e.deviceType); }
 function rowCustomer(e) { return normCustomer(e.customer); }
 
-/** Entries for the currently selected customer AND device type, limited to the
- *  current records era (on/after CONFIG.RECORDS_START). Older rows are ignored
- *  so the baseline above always represents the true floor as of that date. */
-function typedRows() {
+/* The four production lines, in the order shown in the entry table. */
+const COMBOS = [
+  { customer: 'BPCL', type: 'WIFI', key: 'BPCL-WIFI' },
+  { customer: 'BPCL', type: 'GSM',  key: 'BPCL-GSM'  },
+  { customer: 'IOCL', type: 'WIFI', key: 'IOCL-WIFI' },
+  { customer: 'IOCL', type: 'GSM',  key: 'IOCL-GSM'  },
+];
+/** 'BPCL · Wi-Fi' style label for a combo. */
+function comboLabel(customer, type) {
+  return normCustomer(customer) + ' · ' + (normType(type) === 'WIFI' ? 'Wi-Fi' : 'GSM');
+}
+/** The key ('BPCL-WIFI' etc.) for the currently selected scope. */
+function selectedKey() { return normCustomer(currentCustomer) + '-' + normType(currentType); }
+
+/** Rows for a given customer+type, limited to the current records era
+ *  (on/after CONFIG.RECORDS_START). Older rows are ignored so the baseline
+ *  always represents the true floor as of that date. */
+function rowsForCombo(customer, type) {
   const start = CONFIG.RECORDS_START || '';
+  const C = normCustomer(customer);
+  const T = normType(type);
   return productionData.filter((e) =>
-    rowType(e) === currentType
-    && rowCustomer(e) === currentCustomer
-    && String(e.date) >= start);
+    rowType(e) === T && rowCustomer(e) === C && String(e.date) >= start);
+}
+
+/** Entries for the currently selected customer AND device type. */
+function typedRows() {
+  return rowsForCombo(currentCustomer, currentType);
 }
 
 /** Baseline running totals for a customer+type with no rows yet. */
@@ -174,12 +193,12 @@ function isOffDay(dateStr) {
 }
 
 /**
- * Running totals (ready / packed / stock) as of targetDate for the current
+ * Running totals (ready / packed / stock) as of targetDate for a given
  * customer+type — the latest row on or before that date, or the baseline.
  */
-function getStateAsOfDate(targetDate) {
-  const prior = typedRows()
-    .filter((e) => e.date <= targetDate) // on or before the target date, this type
+function stateAsOfDateFor(customer, type, targetDate) {
+  const prior = rowsForCombo(customer, type)
+    .filter((e) => e.date <= targetDate) // on or before the target date
     .sort((a, b) =>
       b.date.localeCompare(a.date)
       || (new Date(b.createdAt) - new Date(a.createdAt))
@@ -192,7 +211,12 @@ function getStateAsOfDate(targetDate) {
       totalCasesInStock: p.totalCasesInStock,
     };
   }
-  return baselineFor(currentCustomer, currentType);
+  return baselineFor(customer, type);
+}
+
+/** Running totals as of targetDate for the currently selected scope. */
+function getStateAsOfDate(targetDate) {
+  return stateAsOfDateFor(currentCustomer, currentType, targetDate);
 }
 
 /* ============================================================================
@@ -487,19 +511,24 @@ function renderHistoryTable(filterText = '') {
 }
 
 /** Live-update the running-totals preview in the form as the engineer types. */
+/** Read a numeric cell value as a non-negative integer (blank/NaN -> 0). */
+function cellInt(input) {
+  if (!input) return 0;
+  const n = toInt(input.value);
+  return Number.isNaN(n) ? 0 : Math.max(0, n);
+}
+
 function updateSerialPreview() {
-  // Live preview of the running totals this entry will produce.
+  // Live preview of the running totals this entry will produce for the
+  // currently selected line (the one the toggles point at).
   const selectedDate = (els.dateInput && els.dateInput.value) ? els.dateInput.value : todayISO();
   const base = getStateAsOfDate(selectedDate);
+  const key = selectedKey();
 
-  const devRaw = toInt(els.devicesInput.value);
-  const packRaw = toInt(els.packedInput.value);
-  const dispRaw = toInt(els.dispatchedInput.value);
-  const prRaw = toInt(els.casesInput.value);
-  const devices = Number.isNaN(devRaw) ? 0 : Math.max(0, devRaw);
-  const packed = Number.isNaN(packRaw) ? 0 : Math.max(0, packRaw);
-  const dispatched = Number.isNaN(dispRaw) ? 0 : Math.max(0, dispRaw);
-  const printed = Number.isNaN(prRaw) ? 0 : Math.max(0, prRaw);
+  const devices = cellInt(els.ready[key]);
+  const packed = cellInt(els.packed[key]);
+  const dispatched = cellInt(els.disp[key]);
+  const printed = cellInt(els.casesInput);
 
   // ready:  + assembled − packed ; packed: + packed − dispatched ; stock: + printed
   const newTotalReady = base.totalDevicesReady + devices - packed;
@@ -508,159 +537,90 @@ function updateSerialPreview() {
   if (els.previewTotalReady) els.previewTotalReady.textContent = newTotalReady;
   if (els.previewTotalPacked) els.previewTotalPacked.textContent = newTotalPacked;
   if (els.previewTotalStock) els.previewTotalStock.textContent = newTotalStock;
+  if (els.previewScopeNote) els.previewScopeNote.textContent = comboLabel(currentCustomer, currentType);
 }
 
 /* ============================================================================
-   DEVICES-READY FROM DRIVE
-   "Devices ready today" is not typed — it is the number of files in that date's
-   QC folders (SOHAM + SARVESH + PETER + CHAITAN), counted by the Apps Script.
-   The field stays read-only while a count is shown; if the count can't be
-   fetched it becomes editable so a save is never blocked.
+   AUTO COUNTS FOR ALL FOUR LINES
+   "Ready" (from the QC Drive) and "Dispatched" (from SHIPPING DATA) are not
+   typed — the Apps Script counts them per customer+type for the selected date.
+   We fetch all four lines at once and fill the table's read-only cells. If a
+   line's count can't be fetched, that cell becomes editable so a save is never
+   blocked.
 ============================================================================ */
 
 // Guards against out-of-order responses when the date changes quickly.
-let readyCountToken = 0;
+let countsToken = 0;
 
-/** Put the Devices-ready field into one of: loading | ok | error | manual. */
-function setReadyMode(mode, info) {
-  const field = els.devicesField;
-  const hint = els.readyHint;
-  const input = els.devicesInput;
-  field.classList.remove('is-loading', 'is-error');
-  hint.classList.remove('field__hint--error');
-
-  if (mode === 'loading') {
-    input.readOnly = true;
-    input.value = '';
-    field.classList.add('is-loading');
-    hint.textContent = 'Counting from the QC Drive folders…';
-    els.recountBtn.disabled = true;
-    return;
-  }
-
-  els.recountBtn.disabled = false;
-
-  if (mode === 'ok') {
-    input.readOnly = true;
-    const b = (info && info.breakdown) || {};
-    const parts = ['SOHAM', 'SARVESH', 'PETER', 'CHAITAN', 'VISHNU']
-      .map((person) => person + ' ' + (Number(b[person]) || 0))
-      .join('  ·  ');
-    hint.textContent = (info && info.date ? info.date + '  —  ' : '') + parts;
-    return;
-  }
-
-  if (mode === 'error') {
-    // Couldn't reach the Drive count — let the engineer type a number instead.
-    input.readOnly = false;
-    field.classList.add('is-error');
-    hint.classList.add('field__hint--error');
-    hint.textContent = "Couldn't count from Drive — type the number, or press Recount.";
-    return;
-  }
-
-  // manual (demo mode / no backend): plain editable field.
-  input.readOnly = false;
-  hint.textContent = 'Enter the devices ready today.';
+/** Loading/idle state for the whole entry table. */
+function setCountsLoading(on) {
+  if (els.recountBtn) els.recountBtn.disabled = on;
+  if (els.entryField) els.entryField.classList.toggle('is-loading', on);
+  if (on && els.entryHint) els.entryHint.textContent = 'Counting from Google…';
 }
 
 /**
- * Fetch the Drive count for the selected date and fill the field.
- * No-ops in demo mode (there is no backend to read the Drive).
+ * Fetch Ready + Dispatched for all four lines for the selected date and fill
+ * the table cells. No-ops to editable fields in demo mode (no backend).
  */
-async function refreshReadyFromDrive() {
+async function refreshAllCounts() {
   const iso = (els.dateInput && els.dateInput.value) ? els.dateInput.value : todayISO();
-  const ddmmyyyy = formatDate(iso); // folders are named DD-MM-YYYY
+  const ddmmyyyy = formatDate(iso); // Drive folders are named DD-MM-YYYY
 
   if (!backendEnabled()) {
-    setReadyMode('manual');
+    COMBOS.forEach((c) => {
+      if (els.ready[c.key]) els.ready[c.key].readOnly = false;
+      if (els.disp[c.key]) els.disp[c.key].readOnly = false;
+    });
+    if (els.entryHint) els.entryHint.textContent = 'Demo mode — type Ready, Packed and Dispatched for each line.';
     return;
   }
 
-  const myToken = ++readyCountToken;
-  setReadyMode('loading');
-  try {
-    const result = await fetchReadyCount(ddmmyyyy, currentCustomer, currentType);
-    if (myToken !== readyCountToken) return; // a newer request superseded this one
-    const count = Number(result && result.count) || 0;
-    els.devicesInput.value = count;
-    setReadyMode('ok', result);
-    clearFieldError('devices');
-  } catch (err) {
-    if (myToken !== readyCountToken) return;
-    console.error(err);
-    setReadyMode('error');
-  }
-  updateSerialPreview();
-}
+  const myToken = ++countsToken;
+  setCountsLoading(true);
+  COMBOS.forEach((c) => {
+    if (els.ready[c.key]) { els.ready[c.key].value = ''; els.ready[c.key].readOnly = true; }
+    if (els.disp[c.key]) { els.disp[c.key].value = ''; els.disp[c.key].readOnly = true; }
+  });
 
-/* ============================================================================
-   DEVICES-DISPATCHED FROM SHIPPING DATA
-   "Devices dispatched today" is not typed — it is the number of rows in the
-   SHIPPING DATA sheet whose PACKED DATE is the selected day, counted by the
-   Apps Script. Read-only while a count shows; editable fallback if it can't
-   be fetched.
-============================================================================ */
-let dispatchedCountToken = 0;
+  // Fire all 8 reads together; tag each result so we know where it belongs.
+  const tasks = [];
+  COMBOS.forEach((c) => {
+    tasks.push(
+      fetchReadyCount(ddmmyyyy, c.customer, c.type)
+        .then((r) => ({ kind: 'ready', key: c.key, count: Number(r && r.count) || 0, ok: true }))
+        .catch(() => ({ kind: 'ready', key: c.key, ok: false }))
+    );
+    tasks.push(
+      fetchDispatchedCount(iso, c.customer, c.type)
+        .then((r) => ({ kind: 'disp', key: c.key, count: Number(r && r.count) || 0, ok: true }))
+        .catch(() => ({ kind: 'disp', key: c.key, ok: false }))
+    );
+  });
 
-function setDispatchedMode(mode, info) {
-  const field = els.dispatchedField;
-  const hint = els.dispatchedHint;
-  const input = els.dispatchedInput;
-  field.classList.remove('is-loading', 'is-error');
-  hint.classList.remove('field__hint--error');
+  const results = await Promise.all(tasks);
+  if (myToken !== countsToken) return; // a newer date change superseded this run
 
-  if (mode === 'loading') {
-    input.readOnly = true;
-    input.value = '';
-    field.classList.add('is-loading');
-    hint.textContent = 'Counting from the SHIPPING DATA sheet…';
-    els.recountDispatchedBtn.disabled = true;
-    return;
-  }
+  let anyErr = false;
+  results.forEach((r) => {
+    const input = r.kind === 'ready' ? els.ready[r.key] : els.disp[r.key];
+    if (!input) return;
+    if (r.ok) {
+      input.value = r.count;
+      input.readOnly = true;
+      input.classList.remove('is-error');
+    } else {
+      anyErr = true;
+      input.readOnly = false; // let the engineer type it so a save isn't blocked
+      input.classList.add('is-error');
+    }
+  });
 
-  els.recountDispatchedBtn.disabled = false;
-
-  if (mode === 'ok') {
-    input.readOnly = true;
-    const d = info && info.date ? formatDate(info.date) : '';
-    const c = Number(info && info.count) || 0;
-    hint.textContent = (d ? d + '  —  ' : '') + c + ' dispatched (from SHIPPING DATA)';
-    return;
-  }
-
-  if (mode === 'error') {
-    input.readOnly = false;
-    field.classList.add('is-error');
-    hint.classList.add('field__hint--error');
-    hint.textContent = "Couldn't count from the shipping sheet — type the number, or press Recount.";
-    return;
-  }
-
-  input.readOnly = false;
-  hint.textContent = 'Enter the devices dispatched today.';
-}
-
-async function refreshDispatchedFromShipping() {
-  const iso = (els.dateInput && els.dateInput.value) ? els.dateInput.value : todayISO();
-
-  if (!backendEnabled()) {
-    setDispatchedMode('manual');
-    return;
-  }
-
-  const myToken = ++dispatchedCountToken;
-  setDispatchedMode('loading');
-  try {
-    const result = await fetchDispatchedCount(iso, currentCustomer, currentType);
-    if (myToken !== dispatchedCountToken) return;
-    els.dispatchedInput.value = Number(result && result.count) || 0;
-    setDispatchedMode('ok', result);
-    clearFieldError('dispatched');
-  } catch (err) {
-    if (myToken !== dispatchedCountToken) return;
-    console.error(err);
-    setDispatchedMode('error');
+  setCountsLoading(false);
+  if (els.entryHint) {
+    els.entryHint.textContent = anyErr
+      ? "Couldn't reach Google for some lines — type those in, or press Recount."
+      : (ddmmyyyy + '  —  Ready from QC Drive · Dispatched from SHIPPING DATA');
   }
   updateSerialPreview();
 }
@@ -687,21 +647,26 @@ function syncScopeToggles() {
   }
 }
 
-/** Repaint the whole dashboard for the current customer + device type. */
+/** Highlight the entry-table row for the currently selected line. */
+function highlightSelectedRow() {
+  const key = selectedKey();
+  COMBOS.forEach((c) => {
+    if (els.rows[c.key]) els.rows[c.key].classList.toggle('is-selected', c.key === key);
+  });
+}
+
+/** Repaint the dashboard for the current customer + device type.
+ *  The entry table is global (all four lines), so its Ready/Packed/Dispatched
+ *  cells are NOT touched here — only the per-line Cases field is reset. */
 function repaintForScope() {
-  // Clear the manual fields so values aren't carried across scopes.
-  els.packedInput.value = '';
-  els.casesInput.value = '';
-  clearFieldError('devices');
-  clearFieldError('packed');
-  clearFieldError('dispatched');
+  els.casesInput.value = ''; // Cases applies to the selected line only
   clearFieldError('cases');
 
+  highlightSelectedRow();
+  if (els.casesScopeNote) els.casesScopeNote.textContent = comboLabel(currentCustomer, currentType);
   updateDashboard();
   renderHistoryTable(els.searchInput.value || '');
   updateSerialPreview();
-  refreshReadyFromDrive();
-  refreshDispatchedFromShipping();
 }
 
 /** Switch customer (BPCL / IOCL) — the primary scope. */
@@ -727,90 +692,69 @@ function setDeviceType(type) {
 ============================================================================ */
 
 /**
- * Validate the typed fields. Shows friendly, specific messages and returns
- * a boolean. Empty submissions are blocked.
+ * Validate the four Packed fields (one per line) plus Cases. A blank Packed or
+ * Cases box counts as 0, so the engineer only fills the lines that packed today.
+ * Each line's Packed can't exceed what's available to pack for that line
+ * (its total ready as of the date + today's newly-ready count). Shows the first
+ * problem under the table and marks the offending cell(s). Returns a boolean.
  */
 function validateForm() {
   let ok = true;
-
-  const devices = toInt(els.devicesInput.value);
-  const packed = toInt(els.packedInput.value);
-  const dispatched = toInt(els.dispatchedInput.value);
-  const printed = toInt(els.casesInput.value);
-
+  let firstMsg = '';
   const entryDate = els.dateInput.value || todayISO();
-  const base = getStateAsOfDate(entryDate);
-  const safeDevices = !Number.isNaN(devices) && devices > 0 ? devices : 0;
 
-  // Devices ready today — whole number, 0 or more (0 = no assembly that day).
-  if (els.devicesInput.value.trim() === '') {
-    ok = setFieldError('devices', "Enter today's completed devices (0 or more).");
-  } else if (Number.isNaN(devices)) {
-    ok = setFieldError('devices', 'Use a whole number for devices ready.');
-  } else if (devices < 0) {
-    ok = setFieldError('devices', 'Devices ready cannot be negative.');
-  } else {
-    clearFieldError('devices');
+  COMBOS.forEach((c) => {
+    const packedEl = els.packed[c.key];
+    if (packedEl) packedEl.classList.remove('invalid');
+    if (!packedEl) return;
+
+    const raw = packedEl.value.trim();
+    const packed = raw === '' ? 0 : toInt(raw);
+    const readyRaw = toInt(els.ready[c.key] ? els.ready[c.key].value : '');
+    const safeReady = !Number.isNaN(readyRaw) && readyRaw > 0 ? readyRaw : 0;
+    const base = stateAsOfDateFor(c.customer, c.type, entryDate);
+    const availableToPack = base.totalDevicesReady + safeReady;
+
+    if (raw !== '' && (Number.isNaN(packed) || packed < 0)) {
+      packedEl.classList.add('invalid');
+      ok = false;
+      firstMsg = firstMsg || `${comboLabel(c.customer, c.type)}: packed must be a whole number of 0 or more.`;
+    } else if (packed > availableToPack) {
+      packedEl.classList.add('invalid');
+      ok = false;
+      firstMsg = firstMsg || `${comboLabel(c.customer, c.type)}: only ${availableToPack} ready to pack.`;
+    }
+  });
+
+  // Cases printed today (applies to the selected line) — blank counts as 0.
+  if (els.casesField) els.casesField.classList.remove('invalid');
+  if (els.casesError) els.casesError.textContent = '';
+  const cRaw = els.casesInput.value.trim();
+  const cases = cRaw === '' ? 0 : toInt(cRaw);
+  if (cRaw !== '' && (Number.isNaN(cases) || cases < 0)) {
+    if (els.casesField) els.casesField.classList.add('invalid');
+    if (els.casesError) els.casesError.textContent = 'Cases printed must be a whole number of 0 or more.';
+    ok = false;
   }
 
-  // Devices packed today — can't pack more loose devices than are available
-  // (ready on that date + today's newly assembled).
-  const availableToPack = base.totalDevicesReady + safeDevices;
-  if (els.packedInput.value.trim() === '') {
-    ok = setFieldError('packed', 'Enter devices packed today (0 if none).') && ok;
-  } else if (Number.isNaN(packed)) {
-    ok = setFieldError('packed', 'Use a whole number for devices packed.') && ok;
-  } else if (packed < 0) {
-    ok = setFieldError('packed', 'Devices packed cannot be negative.') && ok;
-  } else if (packed > availableToPack) {
-    ok = setFieldError('packed', `Only ${availableToPack} ready to pack.`) && ok;
-  } else {
-    clearFieldError('packed');
-  }
-
-  // Devices dispatched today — auto-counted from SHIPPING DATA (authoritative),
-  // so just sanity-check it's a whole number >= 0 (no upper cap).
-  if (els.dispatchedInput.value.trim() === '') {
-    ok = setFieldError('dispatched', 'Enter devices dispatched today (0 if none).') && ok;
-  } else if (Number.isNaN(dispatched)) {
-    ok = setFieldError('dispatched', 'Use a whole number for devices dispatched.') && ok;
-  } else if (dispatched < 0) {
-    ok = setFieldError('dispatched', 'Devices dispatched cannot be negative.') && ok;
-  } else {
-    clearFieldError('dispatched');
-  }
-
-  // Cases printed today — whole number, 0 or more.
-  if (els.casesInput.value.trim() === '') {
-    ok = setFieldError('cases', 'Enter cases printed today (0 or more).') && ok;
-  } else if (Number.isNaN(printed)) {
-    ok = setFieldError('cases', 'Use a whole number for cases printed.') && ok;
-  } else if (printed < 0) {
-    ok = setFieldError('cases', 'Cases printed cannot be negative.') && ok;
-  } else {
-    clearFieldError('cases');
-  }
-
+  if (els.entryError) els.entryError.textContent = ok ? '' : firstMsg;
   return ok;
 }
 
-// Map each field key to its [fieldEl, errorEl] pair.
-function fieldPair(name) {
-  if (name === 'devices') return [els.devicesField, els.devicesError];
-  if (name === 'packed') return [els.packedField, els.packedError];
-  if (name === 'dispatched') return [els.dispatchedField, els.dispatchedError];
-  return [els.casesField, els.casesError];
+/** Clear all entry-table + cases validation state. */
+function clearEntryErrors() {
+  COMBOS.forEach((c) => { if (els.packed[c.key]) els.packed[c.key].classList.remove('invalid'); });
+  if (els.entryError) els.entryError.textContent = '';
+  if (els.casesField) els.casesField.classList.remove('invalid');
+  if (els.casesError) els.casesError.textContent = '';
 }
-function setFieldError(name, message) {
-  const [field, error] = fieldPair(name);
-  field.classList.add('invalid');
-  error.textContent = message;
-  return false; // returns falsy so callers can chain `&& ok`
-}
+
+/** Back-compat: a couple of callers clear a named field's error. */
 function clearFieldError(name) {
-  const [field, error] = fieldPair(name);
-  field.classList.remove('invalid');
-  error.textContent = '';
+  if (name === 'cases') {
+    if (els.casesField) els.casesField.classList.remove('invalid');
+    if (els.casesError) els.casesError.textContent = '';
+  }
 }
 
 /* ============================================================================
@@ -855,26 +799,33 @@ async function init() {
 
   els.form = document.getElementById('productionForm');
   els.dateInput = document.getElementById('dateInput');
-  els.devicesInput = document.getElementById('devicesInput');
-  els.packedInput = document.getElementById('packedInput');
-  els.dispatchedInput = document.getElementById('dispatchedInput');
-  els.casesInput = document.getElementById('casesInput');
-  els.devicesField = document.getElementById('devicesField');
-  els.packedField = document.getElementById('packedField');
-  els.dispatchedField = document.getElementById('dispatchedField');
-  els.casesField = document.getElementById('casesField');
-  els.devicesError = document.getElementById('devicesError');
+
+  // Entry table: per-line Ready (auto), Packed (manual), Dispatched (auto).
+  els.entryField = document.getElementById('entryField');
+  els.entryHint = document.getElementById('entryHint');
+  els.entryError = document.getElementById('entryError');
   els.recountBtn = document.getElementById('recountBtn');
-  els.readyHint = document.getElementById('readyHint');
-  els.recountDispatchedBtn = document.getElementById('recountDispatchedBtn');
-  els.dispatchedHint = document.getElementById('dispatchedHint');
+  els.ready = {};
+  els.packed = {};
+  els.disp = {};
+  els.rows = {};
+  COMBOS.forEach((c) => {
+    els.ready[c.key] = document.getElementById('ready_' + c.key);
+    els.packed[c.key] = document.getElementById('packed_' + c.key);
+    els.disp[c.key] = document.getElementById('disp_' + c.key);
+    els.rows[c.key] = document.querySelector('tr[data-combo="' + c.key + '"]');
+  });
+
+  els.casesInput = document.getElementById('casesInput');
+  els.casesField = document.getElementById('casesField');
+  els.casesError = document.getElementById('casesError');
+  els.casesScopeNote = document.getElementById('casesScopeNote');
+
   els.custBpclBtn = document.getElementById('custBpclBtn');
   els.custIoclBtn = document.getElementById('custIoclBtn');
   els.typeGsmBtn = document.getElementById('typeGsmBtn');
   els.typeWifiBtn = document.getElementById('typeWifiBtn');
-  els.packedError = document.getElementById('packedError');
-  els.dispatchedError = document.getElementById('dispatchedError');
-  els.casesError = document.getElementById('casesError');
+  els.previewScopeNote = document.getElementById('previewScopeNote');
   els.previewTotalReady = document.getElementById('previewTotalReady');
   els.previewTotalPacked = document.getElementById('previewTotalPacked');
   els.previewTotalStock = document.getElementById('previewTotalStock');
@@ -905,20 +856,24 @@ async function init() {
   els.dateInput.value = todayISO();
 
   // Events
-  // When the date changes, recompute the totals preview and re-count ready/dispatched.
-  els.dateInput.addEventListener('change', () => { updateSerialPreview(); refreshReadyFromDrive(); refreshDispatchedFromShipping(); });
-  els.devicesInput.addEventListener('input', () => {
-    clearFieldError('devices');
-    updateSerialPreview();
+  // When the date changes, recompute the preview and re-count all four lines.
+  els.dateInput.addEventListener('change', () => { updateSerialPreview(); refreshAllCounts(); });
+
+  // Each line's Packed box: clear its error and refresh the preview live.
+  COMBOS.forEach((c) => {
+    if (els.packed[c.key]) {
+      els.packed[c.key].addEventListener('input', () => {
+        els.packed[c.key].classList.remove('invalid');
+        if (els.entryError) els.entryError.textContent = '';
+        updateSerialPreview();
+      });
+    }
+    // Ready/Dispatched are read-only auto cells, but editable on a fetch error.
+    [els.ready[c.key], els.disp[c.key]].forEach((inp) => {
+      if (inp) inp.addEventListener('input', updateSerialPreview);
+    });
   });
-  els.packedInput.addEventListener('input', () => {
-    clearFieldError('packed');
-    updateSerialPreview();
-  });
-  els.dispatchedInput.addEventListener('input', () => {
-    clearFieldError('dispatched');
-    updateSerialPreview();
-  });
+
   els.casesInput.addEventListener('input', () => {
     clearFieldError('cases');
     updateSerialPreview();
@@ -926,12 +881,16 @@ async function init() {
   els.searchInput.addEventListener('input', (e) => renderHistoryTable(e.target.value));
   els.form.addEventListener('submit', handleSubmit);
   els.retryBtn.addEventListener('click', refresh);
-  els.recountBtn.addEventListener('click', refreshReadyFromDrive);
-  els.recountDispatchedBtn.addEventListener('click', refreshDispatchedFromShipping);
+  els.recountBtn.addEventListener('click', refreshAllCounts);
   els.custBpclBtn.addEventListener('click', () => setCustomer('BPCL'));
   els.custIoclBtn.addEventListener('click', () => setCustomer('IOCL'));
   els.typeGsmBtn.addEventListener('click', () => setDeviceType('GSM'));
   els.typeWifiBtn.addEventListener('click', () => setDeviceType('WIFI'));
+
+  // Reflect the initial scope in the toggles + cases/preview notes.
+  syncScopeToggles();
+  highlightSelectedRow();
+  if (els.casesScopeNote) els.casesScopeNote.textContent = comboLabel(currentCustomer, currentType);
 
   // Load + first paint
   await refresh();
@@ -964,89 +923,84 @@ async function refresh() {
   updateDashboard();
   renderHistoryTable(els.searchInput.value || '');
   updateSerialPreview();
-  refreshReadyFromDrive(); // auto-fill "Devices ready today" from the QC Drive
-  refreshDispatchedFromShipping(); // auto-fill "Devices dispatched today" from SHIPPING DATA
+  refreshAllCounts(); // auto-fill Ready (QC Drive) + Dispatched (SHIPPING DATA) for all four lines
 }
 
-/** Handle the "Save production" action. */
+/** Handle the "Save production" action — logs all four lines at once. */
 async function handleSubmit(event) {
   event.preventDefault();
   if (!validateForm()) return;
 
-  const devices = toInt(els.devicesInput.value);
-  const packed = toInt(els.packedInput.value);
-  const dispatched = toInt(els.dispatchedInput.value);
-  const printed = toInt(els.casesInput.value);
   const entryDate = els.dateInput.value || todayISO();
+  const selKey = selectedKey();
+  const casesRaw = els.casesInput.value.trim();
+  const cases = casesRaw === '' ? 0 : Math.max(0, toInt(casesRaw) || 0);
+  const createdAt = new Date().toISOString();
 
-  // Date-aware baseline so backdated entries carry the correct running figures.
-  const base = getStateAsOfDate(entryDate);
-  const newTotalReady = base.totalDevicesReady + devices - packed;      // ready loses packed
-  const newTotalPacked = base.totalDevicesPacked + packed - dispatched; // packed gains, dispatch drains
-  const newTotalStock = base.totalCasesInStock + printed;
-
-  const entry = {
-    id: `e-${Date.now()}`,
-    date: entryDate,
-    devicesReady: devices,
-    totalDevicesReady: newTotalReady,
-    devicesPacked: packed,
-    totalDevicesPacked: newTotalPacked,
-    casesPrinted: printed,
-    totalCasesInStock: newTotalStock,
-    devicesDispatched: dispatched,
-    deviceType: currentType,
-    customer: currentCustomer,
-    createdAt: new Date().toISOString(),
-  };
+  // Build all four entries up front, from the current (pre-save) state. The
+  // four lines are independent, so order doesn't matter and there's no
+  // cross-contamination. Cases printed applies to the selected line only.
+  const entries = COMBOS.map((c, i) => {
+    const ready = cellInt(els.ready[c.key]);
+    const packed = cellInt(els.packed[c.key]);
+    const dispatched = cellInt(els.disp[c.key]);
+    const printed = c.key === selKey ? cases : 0;
+    const base = stateAsOfDateFor(c.customer, c.type, entryDate);
+    return {
+      id: `e-${Date.now()}-${i}`,
+      date: entryDate,
+      devicesReady: ready,
+      totalDevicesReady: base.totalDevicesReady + ready - packed,
+      devicesPacked: packed,
+      totalDevicesPacked: base.totalDevicesPacked + packed - dispatched,
+      casesPrinted: printed,
+      totalCasesInStock: base.totalCasesInStock + printed,
+      devicesDispatched: dispatched,
+      deviceType: c.type,
+      customer: c.customer,
+      createdAt,
+    };
+  });
 
   setSaving(true);
-  try {
-    await saveProduction(entry);
-  } catch (err) {
-    console.error(err);
-    // Save timed out. But Google may have successfully written it anyway.
-    // Verify by reloading the Sheet and checking if the entry is there.
-    const verified = await verifySaveSucceeded(entry);
-    setSaving(false);
-
-    if (verified) {
-      // The entry IS in the Sheet — the timeout was just a slow response.
-      // Refresh the UI and treat it as success.
-      showToast('success', 'Saved (with delay)', 'Google was slow, but your entry is in the Sheet.');
-      updateDashboard();
-      renderHistoryTable(els.searchInput.value);
-      highlightNewestRow();
-      els.packedInput.value = '';
-      els.casesInput.value = '';
-      els.dateInput.value = todayISO();
-      updateSerialPreview();
-      refreshReadyFromDrive(); // re-count devices-ready for today
-      refreshDispatchedFromShipping(); // re-count dispatched for today
-      els.packedInput.focus();
-    } else {
-      // Entry is NOT in the Sheet — the save genuinely failed.
-      showToast('error', "Couldn't save", "Your entry wasn't saved. Check your connection and try again.");
+  const failed = [];
+  for (const entry of entries) {
+    try {
+      await saveProduction(entry);
+    } catch (err) {
+      console.error(err);
+      // A save can time out while Google still writes the row — verify before
+      // calling it a failure.
+      const verified = await verifySaveSucceeded(entry);
+      if (!verified) failed.push(entry);
     }
-    return; // either way, stop here
   }
+
+  // Re-sync from the Sheet so the UI reflects exactly what was written
+  // (also discards any optimistic rows from verifySaveSucceeded reloads).
+  try { await loadProductionData(); } catch (_) { /* keep last-known state */ }
   setSaving(false);
 
-  // Refresh UI
   updateDashboard();
   renderHistoryTable(els.searchInput.value);
   highlightNewestRow();
 
-  // Reset typed fields; keep date on today; recompute preview
-  els.packedInput.value = '';
-  els.casesInput.value = '';
-  els.dateInput.value = todayISO();
-  updateSerialPreview();
-  refreshReadyFromDrive(); // re-count devices-ready for today
-  refreshDispatchedFromShipping(); // re-count dispatched for today
-  els.packedInput.focus();
-
-  showToast('success', 'Production updated', `Total devices ready is now ${newTotalReady}.`);
+  if (failed.length === 0) {
+    // Clear the Packed boxes + Cases, reset date to today, re-count.
+    COMBOS.forEach((c) => { if (els.packed[c.key]) els.packed[c.key].value = ''; });
+    els.casesInput.value = '';
+    els.dateInput.value = todayISO();
+    clearEntryErrors();
+    updateSerialPreview();
+    refreshAllCounts();
+    showToast('success', 'Production updated', `All four lines saved for ${formatDate(entryDate)}.`);
+  } else {
+    const names = failed
+      .map((f) => comboLabel(f.customer, f.type))
+      .join(', ');
+    updateSerialPreview();
+    showToast('error', "Some lines didn't save", `Please retry: ${names}.`);
+  }
 }
 
 /** Briefly flash the top row after a successful save (if it's visible). */
